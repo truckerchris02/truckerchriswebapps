@@ -161,6 +161,30 @@
     .overlay{position:static;overflow:visible}
     .print-sheet{border:none;padding:0}
   }
+  /* Tandem calculator */
+  .seg{display:flex;gap:8px}
+  .seg button{flex:1;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:.55rem .5rem;font-weight:600;font-size:.93rem}
+  .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+  .lim{float:right;font-weight:500;color:var(--ink3);font-size:.78rem}
+  .tstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;margin-bottom:6px}
+  .tstat{background:var(--surface2);border:1px solid var(--line);border-radius:9px;padding:8px 4px}
+  .tstat small{display:block;color:var(--ink3);font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+  .tstat b{font-family:"Barlow Condensed",sans-serif;font-size:1.15rem}
+  .tstat.over{border-color:var(--bad)}
+  .tstat.over b{color:var(--bad)}
+  @media (max-width:520px){ .tstats{grid-template-columns:repeat(2,1fr)} }
+  .al{border-radius:9px;padding:10px 12px;margin:8px 0;font-weight:600;font-size:.95rem}
+  .al.bad{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+  .al.warn{background:var(--warn-bg);border:1px solid var(--accent);color:var(--warn-ink)}
+  .al.ok{background:transparent;border:1px solid var(--good);color:var(--good)}
+  .plan{display:flex;align-items:center;gap:14px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:8px 0}
+  .plan .arrow{font-size:2rem;line-height:1;color:var(--accent);min-width:40px;text-align:center;font-weight:700}
+  .plan .big{font-family:"Barlow Condensed",sans-serif;font-size:1.35rem;font-weight:700;line-height:1.15}
+  .plan .big em{color:var(--accent);font-style:normal}
+  .plan .dir-sub{color:var(--ink2);font-size:.88rem}
+  ul.planlist{margin:6px 0 0;padding-left:1.2rem}
+  ul.planlist li{margin:.3rem 0}
+  pre.report{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:.78rem;line-height:1.5;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink2);overflow-x:auto;display:none}
   .foot-note{color:var(--ink3);font-size:.82rem;margin-top:18px;text-align:center}
 </style>
 </head>
@@ -175,6 +199,7 @@
     <nav class="tabs" role="tablist" aria-label="Main">
       <button role="tab" data-view="trips" aria-selected="true" type="button">Trips</button>
       <button role="tab" data-view="totals" aria-selected="false" type="button">Totals</button>
+      <button role="tab" data-view="tandems" aria-selected="false" type="button">Tandems</button>
       <button role="tab" data-view="settings" aria-selected="false" type="button">Settings</button>
       <button role="tab" data-view="data" aria-selected="false" type="button">Data</button>
     </nav>
@@ -205,6 +230,30 @@
   <!-- ============ TOTALS ============ -->
   <section class="view" id="view-totals">
     <div id="totalsBody"></div>
+  </section>
+
+  <!-- ============ TANDEMS ============ -->
+  <section class="view" id="view-tandems">
+    <div class="card">
+      <h2>Tandem slide calculator</h2>
+      <p class="hint">Enter the weights off your CAT scale ticket. It checks every axle against its legal limit and tells you how many holes to slide the trailer tandems — and which way.</p>
+      <div class="field" style="margin-bottom:10px"><label for="t-steer">Steer axle (lbs) <span class="lim">limit 12,000</span></label><input id="t-steer" type="text" inputmode="numeric" placeholder="e.g. 11,800" autocomplete="off"></div>
+      <div class="field" style="margin-bottom:10px"><label for="t-drives">Drive axles (lbs) <span class="lim">limit 34,000</span></label><input id="t-drives" type="text" inputmode="numeric" placeholder="e.g. 34,000" autocomplete="off"></div>
+      <div class="field" style="margin-bottom:10px"><label for="t-tandems">Trailer tandems (lbs) <span class="lim">limit 34,000</span></label><input id="t-tandems" type="text" inputmode="numeric" placeholder="e.g. 33,500" autocomplete="off"></div>
+      <div class="field"><label>Hole pin spacing</label>
+        <div class="seg" id="t-spacing">
+          <button type="button" data-v="4" class="on">4 inch (~300 lbs/hole)</button>
+          <button type="button" data-v="6">6 inch (~450 lbs/hole)</button>
+        </div>
+      </div>
+      <div class="form-actions" style="margin-top:12px">
+        <button class="btn primary" id="tandemGo" type="button">Calculate slide</button>
+        <button class="btn" id="tandemClear" type="button">Clear</button>
+      </div>
+      <div class="msg err" id="tandemErr" role="alert" style="margin:12px 0 0">Invalid input. Please enter whole numbers for the scale weights.</div>
+    </div>
+    <div id="tandemOut"></div>
+    <p class="foot-note">Gross limit 80,000 lbs · Rule-of-thumb estimate — always re-scale after pinning.</p>
   </section>
 
   <!-- ============ SETTINGS ============ -->
@@ -1069,6 +1118,164 @@ $("copyPromptBtn").addEventListener("click", function(){
     navigator.clipboard.writeText(ta.value).then(done, function(){ ta.select(); document.execCommand("copy"); done(); });
   } else { ta.select(); document.execCommand("copy"); done(); }
 });
+
+/* ================= Tandem slide calculator ================= */
+/* Same calculator as the standalone High Mile Tandem Slide page — engine ported
+   line-for-line from Chris's Python calculate_tandem_shift(). */
+var LS_TANDEM = "aitl_tandem_v1";
+var T_LIMIT_STEER = 12000, T_LIMIT_DRIVES = 34000, T_LIMIT_TANDEMS = 34000, T_LIMIT_GROSS = 80000;
+var tandemSpacing = 4;
+function tFmt(n){ var s = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ","); return (n < 0 ? "-" : "") + s; }
+function tParse(v){ var s = String(v == null ? "" : v).trim().replace(/,/g, ""); if(!/^[+-]?\d+$/.test(s)) return null; return parseInt(s, 10); }
+function tandemCalc(steer, drives, tandems, spacing){
+  var gross = steer + drives + tandems;
+  var r = { gross: gross, alerts: [], plan: null, lines: [] };
+  var L = r.lines;
+  L.push("", "=".repeat(50), " ⚖️  CAT SCALE AUDIT & TANDEM SLIDE ANALYSIS", "=".repeat(50));
+  L.push("Current Weights: Steer: " + tFmt(steer) + " lbs | Drives: " + tFmt(drives) + " lbs | Tandems: " + tFmt(tandems) + " lbs");
+  L.push("Gross Vehicle Weight: " + tFmt(gross) + " lbs");
+  if(gross > T_LIMIT_GROSS){
+    var og = gross - T_LIMIT_GROSS;
+    r.alerts.push({ kind: "bad", text: "OVERWEIGHT VIOLATION: Gross is over legal limit by " + tFmt(og) + " lbs!" });
+    r.alerts.push({ kind: "bad", text: "You cannot balance this out with a tandem slide. Return to shipper for rework." });
+    L.push("", "⚠️  OVERWEIGHT VIOLATION: Gross is over legal limit by " + tFmt(og) + " lbs!", "   You cannot balance this out with a tandem slide. Return to shipper for rework.");
+    return r;
+  }
+  var dOver = drives - T_LIMIT_DRIVES, tOver = tandems - T_LIMIT_TANDEMS;
+  if(dOver <= 0 && tOver <= 0 && steer <= T_LIMIT_STEER){
+    r.alerts.push({ kind: "ok", text: "All axle groups and gross weight are legally compliant!" });
+    L.push("", "✅ All axle groups and gross weight are legally compliant!");
+  } else {
+    if(dOver > 0){ r.alerts.push({ kind: "bad", text: "Drives are OVER legal limit by " + tFmt(dOver) + " lbs." }); L.push("", "⚠️  Drives are OVER legal limit by " + tFmt(dOver) + " lbs."); }
+    if(tOver > 0){ r.alerts.push({ kind: "bad", text: "Tandems are OVER legal limit by " + tFmt(tOver) + " lbs." }); L.push("", "⚠️  Tandems are OVER legal limit by " + tFmt(tOver) + " lbs."); }
+    if(steer > T_LIMIT_STEER){
+      var so = "Steer axle is over standard 12,000 lbs by " + tFmt(steer - T_LIMIT_STEER) + " lbs (check tire ratings).";
+      r.alerts.push({ kind: "warn", text: so }); L.push("", "⚠️  " + so);
+    }
+  }
+  var diff = drives - tandems, transfer = Math.floor(Math.abs(diff) / 2);
+  var lph = (spacing === 6) ? 450 : 300, holes = Math.ceil(transfer / lph);
+  var p = { diff: diff, transfer: transfer, lbsPerHole: lph, holes: holes };
+  L.push("", "--- Adjustment Plan ---");
+  if(diff > 0){
+    p.dir = "FORWARD";
+    p.target = "Shift ~" + tFmt(transfer) + " lbs off the drives onto the tandems.";
+    p.action = "Slide trailer tandems FORWARD (toward the cab) approx " + holes + " hole(s).";
+    p.newDrives = drives - holes * lph; p.newTandems = tandems + holes * lph;
+    L.push("• Target Transfer: " + p.target, "• Action: Slide trailer tandems **FORWARD** (toward the cab) approx " + holes + " hole(s).");
+  } else if(diff < 0){
+    p.dir = "BACK";
+    p.target = "Shift ~" + tFmt(transfer) + " lbs off the tandems onto the drives.";
+    p.action = "Slide trailer tandems BACK (toward the rear doors) approx " + holes + " hole(s).";
+    p.newDrives = drives + holes * lph; p.newTandems = tandems - holes * lph;
+    L.push("• Target Transfer: " + p.target, "• Action: Slide trailer tandems **BACK** (toward the rear doors) approx " + holes + " hole(s).");
+  } else {
+    p.dir = "NONE";
+    p.action = "Drives and tandems are already evenly balanced.";
+    L.push("• Drives and tandems are already evenly balanced.");
+  }
+  if(p.dir !== "NONE"){
+    p.expected = "Drives: ~" + tFmt(p.newDrives) + " lbs | Tandems: ~" + tFmt(p.newTandems) + " lbs";
+    L.push("• Expected Result: " + p.expected);
+  }
+  p.note = "Calculated using standard " + spacing + "\" pin spacing at ~" + lph + " lbs/hole. Always re-scale after pinning.";
+  L.push("", "(" + p.note + ")", "=".repeat(50), "");
+  r.plan = p;
+  return r;
+}
+function tandemSave(){
+  saveJSON(LS_TANDEM, { s: $("t-steer").value, d: $("t-drives").value, t: $("t-tandems").value, sp: tandemSpacing });
+}
+function tandemSetSpacing(v){
+  tandemSpacing = v;
+  Array.prototype.forEach.call($("t-spacing").children, function(b){
+    b.classList.toggle("on", +b.getAttribute("data-v") === v);
+  });
+}
+function tandemStat(name, v, lim){
+  return '<div class="tstat' + (lim && v > lim ? " over" : "") + '"><small>' + name + '</small><b>' + tFmt(v) + '</b></div>';
+}
+function runTandem(){
+  var s = tParse($("t-steer").value), d = tParse($("t-drives").value), t = tParse($("t-tandems").value);
+  var err = $("tandemErr");
+  if(s === null || d === null || t === null){
+    err.classList.add("show");
+    $("tandemOut").innerHTML = "";
+    return;
+  }
+  err.classList.remove("show");
+  var r = tandemCalc(s, d, t, tandemSpacing);
+  var h = '<div class="card"><h2>CAT scale audit &amp; tandem slide analysis</h2><div class="tstats">'
+    + tandemStat("Steer", s, T_LIMIT_STEER) + tandemStat("Drives", d, T_LIMIT_DRIVES)
+    + tandemStat("Tandems", t, T_LIMIT_TANDEMS) + tandemStat("Gross", r.gross, T_LIMIT_GROSS) + '</div>';
+  r.alerts.forEach(function(a){
+    h += '<div class="al ' + a.kind + '">' + (a.kind === "ok" ? "✓ " : "⚠ ") + esc(a.text) + '</div>';
+  });
+  if(r.plan){
+    var p = r.plan;
+    var arrow = p.dir === "FORWARD" ? "←" : (p.dir === "BACK" ? "→" : "⚖");
+    h += '<h3>Adjustment plan</h3>';
+    if(p.dir === "NONE"){
+      h += '<div class="plan"><div class="arrow">' + arrow + '</div><div class="big">' + esc(p.action) + '</div></div>';
+    } else {
+      h += '<div class="plan"><div class="arrow">' + arrow + '</div><div><div class="big">Slide <em>' + p.dir + '</em> '
+        + p.holes + ' hole' + (p.holes === 1 ? "" : "s") + '</div>'
+        + '<div class="dir-sub">' + (p.dir === "FORWARD" ? "toward the cab" : "toward the rear doors") + '</div></div></div>'
+        + '<ul class="planlist"><li><b>Target Transfer:</b> ' + esc(p.target) + '</li>'
+        + '<li><b>Action:</b> ' + esc(p.action) + '</li>'
+        + '<li><b>Expected Result:</b> ' + esc(p.expected) + '</li></ul>';
+    }
+    h += '<p class="hint" style="margin-top:10px">(' + esc(p.note) + ')</p>';
+  }
+  h += '<div class="form-actions"><button class="btn small" type="button" id="tandemReportBtn">Show text report</button></div>'
+    + '<pre class="report" id="tandemReport">' + esc(r.lines.join("\n").trim().replace(/\*\*/g, "")) + '</pre></div>';
+  $("tandemOut").innerHTML = h;
+  $("tandemReportBtn").addEventListener("click", function(){
+    var pre = $("tandemReport");
+    var on = pre.style.display === "block";
+    pre.style.display = on ? "none" : "block";
+    this.textContent = on ? "Show text report" : "Hide text report";
+  });
+  tandemSave();
+  setTimeout(function(){ $("tandemOut").scrollIntoView({ behavior: "smooth", block: "start" }); }, 30);
+}
+Array.prototype.forEach.call($("t-spacing").children, function(b){
+  b.addEventListener("click", function(){
+    tandemSetSpacing(+b.getAttribute("data-v"));
+    if($("tandemOut").innerHTML) runTandem();
+    tandemSave();
+  });
+});
+["t-steer", "t-drives", "t-tandems"].forEach(function(id){
+  var el = $(id);
+  el.addEventListener("blur", function(){
+    var n = tParse(el.value);
+    if(n !== null) el.value = tFmt(n);
+    tandemSave();
+  });
+  el.addEventListener("keydown", function(e){
+    if(e.key === "Enter"){
+      e.preventDefault();
+      var nx = { "t-steer": "t-drives", "t-drives": "t-tandems" }[id];
+      if(nx) $(nx).focus(); else { el.blur(); runTandem(); }
+    }
+  });
+});
+$("tandemGo").addEventListener("click", runTandem);
+$("tandemClear").addEventListener("click", function(){
+  ["t-steer", "t-drives", "t-tandems"].forEach(function(id){ $(id).value = ""; });
+  $("tandemOut").innerHTML = "";
+  $("tandemErr").classList.remove("show");
+  tandemSave();
+  $("t-steer").focus();
+});
+(function loadTandem(){
+  var o = loadJSON(LS_TANDEM, null);
+  if(o){
+    $("t-steer").value = o.s || ""; $("t-drives").value = o.d || ""; $("t-tandems").value = o.t || "";
+    tandemSetSpacing(o.sp === 6 ? 6 : 4);
+  }
+})();
 
 /* ================= Init ================= */
 buildActivityRateFields();
